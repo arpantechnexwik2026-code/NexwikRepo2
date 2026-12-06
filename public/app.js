@@ -835,7 +835,7 @@ const STEP_VIEWS = {
 
   documents() {
     const groups = docGroups();
-    const intro = { Registration: 'Upload each as a PDF or a clear photo (JPG/PNG), up to 10 MB. Nexwik will review the documents manually.', 'Company records': 'Upload each as a PDF or a clear photo (JPG/PNG), up to 10 MB.', 'Your office': 'At least 2 photos, outside and inside, as JPG or PNG. Location data is not checked automatically.' };
+    const intro = { Registration: 'Upload each as a PDF or a clear photo (JPG/PNG), up to 10 MB. Matching details can prefill blank fields; please review them. Nexwik will review the documents manually.', 'Company records': 'Upload each as a PDF or a clear photo (JPG/PNG), up to 10 MB. Matching details can prefill blank fields; please review them.', 'Your office': 'At least 2 photos, outside and inside, as JPG or PNG. Location data is not checked automatically.' };
     return partsView(groups.map((g) => ({ title: g.title, heading: g.heading, intro: intro[g.title], html: `<div class="slots">${g.slots.map((s) => slotHtml(s)).join('')}</div>` })));
   },
 
@@ -1319,9 +1319,14 @@ async function uploadFiles(slot, fileList, el, password) {
   const drop = $('.drop', el);
   if (drop) { drop.classList.add('busy'); drop.innerHTML = '<span role="status" aria-live="polite"><span class="spin" aria-hidden="true"></span> Uploading and extracting text…</span><span class="upbar" aria-hidden="true"><i></i></span>'; }
   try {
-    S.me = await api('POST', `/api/docs/${encodeURIComponent(slot)}`, null, fd);
+    const result = await api('POST', `/api/docs/${encodeURIComponent(slot)}`, null, fd);
+    const autofilled = Array.isArray(result.autofilled) ? result.autofilled : [];
+    delete result.autofilled;
+    S.me = result;
     S.fresh = slot; setTimeout(() => { if (S.fresh === slot) S.fresh = null; }, 1500);
-    toast('Uploaded');
+    toast(autofilled.length
+      ? `Uploaded. Prefilled ${autofilled.length} blank field${autofilled.length === 1 ? '' : 's'} from your file; review them before submitting.`
+      : 'Uploaded');
   } catch (e) {
     toast(e.message, true);
     // Locked PDF (e.g. UIDAI e-Aadhaar): ask for the password right here, then upload and check again.

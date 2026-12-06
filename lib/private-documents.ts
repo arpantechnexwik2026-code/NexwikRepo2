@@ -59,7 +59,7 @@ export async function uploadPrivateDocument(
     const extraction = await extractDocumentText(buffer, contentType)
     if (extraction.text) {
       parsed = {
-        fields: {},
+        fields: extraction.fields,
         text: extraction.text,
         pageCount: extraction.pageCount,
         truncated: extraction.truncated,
