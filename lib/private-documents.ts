@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import { Readable } from 'node:stream'
 import { v2 as cloudinary } from 'cloudinary'
+import { extractDocumentText } from './document-extraction'
 import { OnboardingError, type OnboardingDocument } from './onboarding-store'
 
 const MAX_FILE_BYTES = 10 * 1024 * 1024
@@ -51,8 +52,25 @@ export async function uploadPrivateDocument(
     throw new OnboardingError('The file contents do not match its PDF, JPG, or PNG extension.')
   }
 
-  const publicId = `nexwik/onboarding/${applicationId}/${randomUUID()}`
   const client = getCloudinary()
+  let parseStatus: 'done' | 'failed' = 'failed'
+  let parsed: OnboardingDocument['parsed'] = { fields: {} }
+  try {
+    const extraction = await extractDocumentText(buffer, contentType)
+    if (extraction.text) {
+      parsed = {
+        fields: extraction.fields,
+        text: extraction.text,
+        pageCount: extraction.pageCount,
+        truncated: extraction.truncated,
+      }
+      parseStatus = 'done'
+    }
+  } catch {
+    // Keep the private upload available for manual review if OCR cannot process it.
+  }
+
+  const publicId = `nexwik/onboarding/${applicationId}/${randomUUID()}`
   const uploaded = await new Promise<{ public_id: string; format: string }>((resolve, reject) => {
     const stream = client.uploader.upload_stream(
       {
@@ -84,8 +102,8 @@ export async function uploadPrivateDocument(
     resourceType: 'raw',
     uploadedAt: new Date(),
     review_status: 'pending',
-    parse_status: 'failed',
-    parsed: { fields: {} },
+    parse_status: parseStatus,
+    parsed,
   }
 }
 

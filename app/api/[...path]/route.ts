@@ -13,6 +13,7 @@ import {
 import {
   OnboardingError,
   addDocument,
+  applyDocumentPrefill,
   cancelBankChange,
   createBankChange,
   getApplicationForUser,
@@ -34,6 +35,7 @@ import {
 
 export const runtime = 'nodejs'
 export const dynamic = 'force-dynamic'
+export const maxDuration = 60
 
 const SESSION_COOKIE = 'merchant_session'
 const appScriptUrl = process.env.APP_SCRIPT_URL
@@ -275,8 +277,11 @@ async function meForEmail(email: string): Promise<NextResponse> {
   return onboardingJson(application)
 }
 
-function onboardingJson(application: Awaited<ReturnType<typeof getApplicationForUser>>): NextResponse {
-  return NextResponse.json(toOnboardingResponse(application), {
+function onboardingJson(
+  application: Awaited<ReturnType<typeof getApplicationForUser>>,
+  extra: JsonRecord = {},
+): NextResponse {
+  return NextResponse.json({ ...toOnboardingResponse(application), ...extra }, {
     headers: { 'Cache-Control': 'private, no-store' },
   })
 }
@@ -318,19 +323,19 @@ async function uploadDocuments(request: NextRequest, email: string, slotId: stri
   const replaced = slot.accept === 'image' || slot.section === 'declarations'
     ? previous
     : previous.filter((document) => document.review_status === 'rejected')
+  const autofilled: string[] = []
   for (const file of files) {
     const document = await uploadPrivateDocument(application._id, slotId, file)
     application = await addDocument(email, document)
+    autofilled.push(...await applyDocumentPrefill(email, document.id))
   }
 
   for (const document of replaced) {
     await destroyPrivateDocument(document)
     await removeDocument(email, document.id)
   }
-  if (replaced.length) {
-    application = await getApplicationForUser(email)
-  }
-  return onboardingJson(application)
+  application = await getApplicationForUser(email)
+  return onboardingJson(application, { autofilled })
 }
 
 async function handleOnboarding(request: NextRequest, context: RouteContext): Promise<NextResponse | null> {
@@ -348,10 +353,18 @@ async function handleOnboarding(request: NextRequest, context: RouteContext): Pr
   }
 
   if (action === 'prefill' && request.method === 'POST') {
-    return NextResponse.json(
-      { error: 'Automatic document extraction is not configured. Enter the details manually; uploaded files are stored for manual review.' },
-      { status: 501 },
-    )
+    try {
+      const user = await requireUser(request)
+      const body = await jsonBody(request)
+      if (body instanceof NextResponse) return body
+      const documentId = typeof body.documentId === 'string' ? body.documentId.trim() : ''
+      if (!documentId || documentId.length > 80) throw new OnboardingError('Choose an uploaded document.')
+      const autofilled = await applyDocumentPrefill(user.email, documentId)
+      const application = await getApplicationForUser(user.email)
+      return onboardingJson(application, { autofilled })
+    } catch (error) {
+      return onboardingErrorResponse(error)
+    }
   }
 
   if (action.startsWith('docs/')) {

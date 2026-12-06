@@ -47,8 +47,8 @@ export interface OnboardingDocument {
   resourceType: 'raw'
   uploadedAt: Date
   review_status: 'pending' | 'rejected' | 'approved'
-  parse_status: 'failed'
-  parsed: { fields: Record<string, never> }
+  parse_status: 'done' | 'failed'
+  parsed: { fields: Record<string, string>; text?: string; pageCount?: number; truncated?: boolean }
 }
 
 interface ApplicationData {
@@ -812,6 +812,122 @@ export async function addDocument(email: string, document: OnboardingDocument): 
     }],
   )
   return getApplicationForUser(email)
+}
+
+export async function applyDocumentPrefill(email: string, documentId: string): Promise<string[]> {
+  const collection = await getApplications()
+  const application = await collection.findOne({ ownerEmail: email })
+  if (!application) throw new OnboardingError('The onboarding application could not be found.', 404)
+
+  const document = application.docs.find((item) => item.id === documentId)
+  if (!document) throw new OnboardingError('The document was not found.', 404)
+  const slot = buildSlots(application).find((item) => item.slot === document.slot)
+  if (!slot) throw new OnboardingError('The selected document slot is not part of this application.', 404)
+
+  const editableChange = slot.change && application.data.bank_changes.some((change) =>
+    change.id === slot.change && ['draft', 'changes_requested'].includes(text(change.status)),
+  )
+  if (!['draft', 'changes_requested'].includes(application.status) && !editableChange) {
+    throw new OnboardingError('This application is locked while it is under review.', 409)
+  }
+
+  const fields = document.parsed?.fields || {}
+  let target: Record<string, unknown> | undefined
+  let targetPath = ''
+  let mapping: Record<string, string> = {}
+
+  if (slot.section === 'documents') {
+    target = application.data.business
+    targetPath = 'data.business'
+    mapping = { legal_name: 'legal_name', trade_name: 'trade_name', pan: 'pan', reg_no: 'reg_no', gstin: 'gstin', address: 'address' }
+  } else if (slot.section === 'kyc' && slot.person) {
+    const personIndex = application.data.persons.findIndex((person) => person.id === slot.person)
+    if (personIndex >= 0) {
+      target = application.data.persons[personIndex]
+      targetPath = `data.persons.${personIndex}`
+      mapping = { person_name: 'name', pan: 'pan', dob: 'dob', mobile: 'mobile', email: 'email' }
+    }
+  } else if (slot.section === 'bank') {
+    mapping = { account_holder: 'holder', account: 'account', ifsc: 'ifsc', bank_name: 'bank_name', branch: 'branch', cheque_no: 'cheque_no' }
+    if (slot.change && slot.bank) {
+      const changeIndex = application.data.bank_changes.findIndex((change) => change.id === slot.change)
+      const rawAccounts = changeIndex >= 0 && Array.isArray(application.data.bank_changes[changeIndex].add)
+        ? application.data.bank_changes[changeIndex].add as unknown[]
+        : []
+      const accountIndex = rawAccounts.findIndex((account) => isRecord(account) && account.id === slot.bank)
+      const account = rawAccounts[accountIndex]
+      if (isRecord(account)) {
+        target = account
+        targetPath = `data.bank_changes.${changeIndex}.add.${accountIndex}`
+      }
+    } else if (slot.bank) {
+      const accountIndex = application.data.extra_banks.findIndex((account) => account.id === slot.bank)
+      if (accountIndex >= 0) {
+        target = application.data.extra_banks[accountIndex]
+        targetPath = `data.extra_banks.${accountIndex}`
+      }
+    } else {
+      target = application.data.bank
+      targetPath = 'data.bank'
+    }
+  }
+
+  if (!target || !targetPath || !Object.keys(fields).length) return []
+
+  const labels: Record<string, string> = {
+    legal_name: 'Legal name', trade_name: 'Trade name', pan: 'PAN', reg_no: 'Registration number', gstin: 'GSTIN',
+    address: 'Business address', name: 'Name', dob: 'Date of birth', mobile: 'Mobile', email: 'Email',
+    holder: 'Account holder', account: 'Account number', ifsc: 'IFSC', bank_name: 'Bank name', branch: 'Branch', cheque_no: 'Cheque number',
+  }
+  const validators: Record<string, RegExp> = {
+    pan: /^[A-Z]{5}\d{4}[A-Z]$/,
+    gstin: /^\d{2}[A-Z]{5}\d{4}[A-Z][1-9A-Z]Z[0-9A-Z]$/,
+    ifsc: /^[A-Z]{4}0[A-Z0-9]{6}$/,
+    account: /^\d{9,18}$/,
+    mobile: /^\d{10}$/,
+    email: /^[^\s@]+@[^\s@]+\.[^\s@]+$/,
+    dob: /^\d{4}-\d{2}-\d{2}$/,
+    cheque_no: /^[A-Z0-9-]{4,30}$/,
+  }
+  const updates: Record<string, unknown> = {}
+  const filled: string[] = []
+
+  for (const [sourceKey, targetKey] of Object.entries(mapping)) {
+    const rawValue = fields[sourceKey]
+    if (typeof rawValue !== 'string') continue
+    const value = rawValue.replace(/[\u0000-\u001f\u007f]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, targetKey === 'address' ? 300 : 160)
+    if (!value || (validators[targetKey] && !validators[targetKey].test(value))) continue
+    if (target[targetKey] !== null && target[targetKey] !== undefined && String(target[targetKey]).trim()) continue
+
+    const fieldPath = `${targetPath}.${targetKey}`
+    const blank = {
+      $eq: [{
+        $trim: {
+          input: {
+            $convert: {
+              input: { $ifNull: [`$${fieldPath}`, ''] },
+              to: 'string',
+              onError: '',
+              onNull: '',
+            },
+          },
+        },
+      }, ''],
+    }
+    updates[fieldPath] = { $cond: [blank, { $literal: value }, `$${fieldPath}`] }
+    updates[`${targetPath}._source.${targetKey}`] = {
+      $cond: [blank, { $literal: document.name.slice(0, 200) }, `$${targetPath}._source.${targetKey}`],
+    }
+    filled.push(labels[targetKey] || targetKey)
+  }
+
+  if (!filled.length) return []
+  updates.updatedAt = new Date()
+  await collection.updateOne(
+    { _id: application._id, ownerEmail: email },
+    [{ $set: updates }],
+  )
+  return filled
 }
 
 export async function removeDocument(email: string, documentId: string): Promise<OnboardingDocument> {
