@@ -34,6 +34,7 @@ import {
 
 export const runtime = 'nodejs'
 export const dynamic = 'force-dynamic'
+export const maxDuration = 60
 
 const SESSION_COOKIE = 'merchant_session'
 const appScriptUrl = process.env.APP_SCRIPT_URL

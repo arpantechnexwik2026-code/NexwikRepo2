@@ -47,8 +47,8 @@ export interface OnboardingDocument {
   resourceType: 'raw'
   uploadedAt: Date
   review_status: 'pending' | 'rejected' | 'approved'
-  parse_status: 'failed'
-  parsed: { fields: Record<string, never> }
+  parse_status: 'done' | 'failed'
+  parsed: { fields: Record<string, never>; text?: string; pageCount?: number; truncated?: boolean }
 }
 
 interface ApplicationData {
