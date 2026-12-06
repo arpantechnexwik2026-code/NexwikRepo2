@@ -142,19 +142,52 @@ function renderLegal(key) {
   $$('.legal-toc a').forEach((a) => (a.onclick = (e) => { e.preventDefault(); document.getElementById(a.getAttribute('href').slice(1))?.scrollIntoView({ behavior: 'smooth' }); }));
 }
 
-async function boot() {
-  S.config = await api('GET', '/mirror/config.json');
-  window.onpopstate = () => { closeAuthIfOpen(); route(); };
-  const path = location.pathname.replace(/\/+$/, '') || '/';
-  if (path === PAGE.home || window.NEXWIK_LEGAL?.paths[path]) {
-    await route();
-    try { S.me = await api('GET', '/api/me'); S.staff = S.me.staff || null; } catch { S.me = null; }
-    if (S.me && (location.pathname.replace(/\/+$/, '') || '/') === PAGE.home) bindLandingAuth();
-    return;
+function createInitialLoader() {
+  if (!window.lux || matchMedia('(prefers-reduced-motion: reduce)').matches) return null;
+  try {
+    if (sessionStorage.getItem('nexwik-intro-seen')) return null;
+    sessionStorage.setItem('nexwik-intro-seen', '1');
+  } catch {
+    return null;
   }
-  try { S.me = await api('GET', '/api/me'); S.staff = S.me.staff || null; } catch { S.me = null; }
-  if (S.me) S.step = defaultStep();
-  await route();
+
+  const intro = document.createElement('div');
+  intro.className = 'lux-intro';
+  intro.setAttribute('role', 'status');
+  intro.setAttribute('aria-label', 'Loading Nexwik');
+  intro.setAttribute('aria-live', 'polite');
+  intro.innerHTML = '<div class="lux-intro-in"><img src="/img/nexwik-mark-clear.png" alt=""><b>NEXWIK</b><i class="lux-intro-ring" aria-hidden="true"></i></div>';
+  document.documentElement.setAttribute('aria-busy', 'true');
+  document.body.appendChild(intro);
+  return intro;
+}
+
+async function boot() {
+  const intro = createInitialLoader();
+  const startedAt = performance.now();
+  try {
+    S.config = await api('GET', '/mirror/config.json');
+    window.onpopstate = () => { closeAuthIfOpen(); route(); };
+    const path = location.pathname.replace(/\/+$/, '') || '/';
+    if (path === PAGE.home || window.NEXWIK_LEGAL?.paths[path]) {
+      await route();
+      try { S.me = await api('GET', '/api/me'); S.staff = S.me.staff || null; } catch { S.me = null; }
+      if (S.me && (location.pathname.replace(/\/+$/, '') || '/') === PAGE.home) bindLandingAuth();
+      return;
+    }
+    try { S.me = await api('GET', '/api/me'); S.staff = S.me.staff || null; } catch { S.me = null; }
+    if (S.me) S.step = defaultStep();
+    await route();
+  } finally {
+    if (intro) {
+      const delay = Math.max(0, 1100 - (performance.now() - startedAt));
+      window.setTimeout(() => {
+        document.documentElement.removeAttribute('aria-busy');
+        intro.classList.add('out');
+        window.setTimeout(() => intro.remove(), 950);
+      }, delay);
+    }
+  }
 }
 const closeAuthIfOpen = () => { if ($('#auth-modal') && !$('#auth-modal').classList.contains('hidden')) closeAuth(); };
 
@@ -428,7 +461,7 @@ function renderAuth() {
   }
   const signup = A.mode === 'signup';
   box.innerHTML = `
-    <div class="tabs"><button data-mode="signup" class="${signup ? 'on' : ''}">New merchant</button><button data-mode="signin" class="${signup ? '' : 'on'}">Continue application</button></div>
+    <div class="tabs"><button type="button" data-mode="signup" aria-label="Start a new merchant registration" aria-pressed="${signup}" class="${signup ? 'on' : ''}">Sign up</button><button type="button" data-mode="signin" aria-label="Continue an existing application" aria-pressed="${!signup}" class="${signup ? '' : 'on'}">Continue</button></div>
     ${signup ? `
       <div class="field"><label for="entity">Entity type</label>
         <select id="entity">${S.config.entityTypes.map((e) => `<option value="${e.key}" ${A.entity === e.key ? 'selected' : ''}>${h(e.label)}</option>`).join('')}</select></div>
@@ -802,7 +835,7 @@ const STEP_VIEWS = {
 
   documents() {
     const groups = docGroups();
-    const intro = { Registration: 'Upload each as a PDF or a clear photo (JPG/PNG), up to 10 MB. Nexwik will review the documents manually.', 'Company records': 'Upload each as a PDF or a clear photo (JPG/PNG), up to 10 MB.', 'Your office': 'At least 2 photos, outside and inside, as JPG or PNG. Location data is not checked automatically.' };
+    const intro = { Registration: 'Upload each as a PDF or a clear photo (JPG/PNG), up to 10 MB. Matching details can prefill blank fields; please review them. Nexwik will review the documents manually.', 'Company records': 'Upload each as a PDF or a clear photo (JPG/PNG), up to 10 MB. Matching details can prefill blank fields; please review them.', 'Your office': 'At least 2 photos, outside and inside, as JPG or PNG. Location data is not checked automatically.' };
     return partsView(groups.map((g) => ({ title: g.title, heading: g.heading, intro: intro[g.title], html: `<div class="slots">${g.slots.map((s) => slotHtml(s)).join('')}</div>` })));
   },
 
@@ -1166,8 +1199,17 @@ function parsedSummary(d) {
   if (f.holders?.length) kv.push(`Shareholders: <b>${f.holders.map((x) => h(x.name) + ' ' + x.percent + '%').join(', ')}</b>`);
   if (f.last4) kv.push(`Aadhaar: <b>XXXX XXXX ${h(f.last4)}</b> (masked)`);
   if ('geotagged' in f) kv.push(f.geotagged ? `Location: <a href="https://maps.google.com/?q=${f.lat},${f.lng}" target="_blank" rel="noopener">${f.lat}, ${f.lng}</a>` : 'No GPS location in photo');
-  const badge = kv.length ? '<span class="badge ok">Read</span>' : '<span class="badge">Stored</span>';
-  return badge + (kv.length ? `<div class="kv">${kv.join(' · ')}</div>` : '');
+  const hasText = Boolean(d.parsed?.text);
+  const badge = kv.length || hasText ? '<span class="badge ok">Text extracted</span>' : '<span class="badge">Stored</span>';
+  const pageInfo = d.parsed?.pageCount ? `<span class="small muted">${d.parsed.pageCount} page${d.parsed.pageCount === 1 ? '' : 's'}</span>` : '';
+  return badge + pageInfo + (kv.length ? `<div class="kv">${kv.join(' · ')}</div>` : '');
+}
+
+function extractedTextDetails(d) {
+  const text = d.parsed?.text;
+  if (!text) return '';
+  const truncationNote = d.parsed?.truncated ? '<p class="small muted">Text extraction was limited for this document. The complete original file is retained for review.</p>' : '';
+  return `<details class="read extracted"><summary>View extracted text</summary>${truncationNote}<pre class="extracted-text">${h(text)}</pre></details>`;
 }
 
 // Further registered bank accounts on the Bank step: each with its cheque, statement and details.
@@ -1209,7 +1251,7 @@ function slotHtml(s, extra = '') {
   const readInfo = (d) => {
     if (d.parse_status !== 'done') return `<div class="readline">${parsedSummary(d)}</div>`;
     const kv = parsedSummary(d).replace(/^<span class="badge[^"]*">[^<]*<\/span>/, '');
-    return kv ? `<details class="read"><summary>Details we read</summary>${kv}</details>` : '';
+    return (kv ? `<details class="read"><summary>Details we read</summary>${kv}</details>` : '') + extractedTextDetails(d);
   };
   const pdfOnly = s.section === 'declarations';
   const accept = s.accept === 'image' ? '.jpg,.jpeg,.png' : pdfOnly ? '.pdf,application/pdf' : '.pdf,.jpg,.jpeg,.png,application/pdf,image/jpeg,image/png';
@@ -1228,7 +1270,7 @@ function slotHtml(s, extra = '') {
     ${files.length ? `<ul class="files">${files.map((d) => `<li>
         <span class="n"><a href="/api/docs/${d.id}/file" target="_blank" rel="noopener">${h(d.name)}</a>${d.review_status === 'approved' ? ' <span class="badge ok">Verified</span>' : ''}</span>
         ${canEdit ? `<button type="button" class="plain small" data-del="${d.id}">Remove</button>` : ''}
-        ${s.section === 'declarations' ? formCheckLine(d) : readInfo(d)}
+        ${s.section === 'declarations' ? formCheckLine(d) + extractedTextDetails(d) : readInfo(d)}
         ${d.parse_status === 'password' && canEdit ? `<span class="always" style="display:flex;gap:6px;width:100%"><input type="password" placeholder="PDF password" data-pw="${d.id}" style="max-width:220px"><button type="button" data-pwgo="${d.id}">Unlock</button></span>` : ''}
       </li>`).join('')}</ul>` : ''}
     ${!files.length || rejected ? drop : ''}
@@ -1275,11 +1317,16 @@ async function uploadFiles(slot, fileList, el, password) {
   [...fileList].forEach((f) => fd.append('files', f));
   if (password) fd.append('password', password);
   const drop = $('.drop', el);
-  if (drop) { drop.classList.add('busy'); drop.innerHTML = '<span><span class="spin"></span> Uploading and checking…</span><span class="upbar" aria-hidden="true"><i></i></span>'; }
+  if (drop) { drop.classList.add('busy'); drop.innerHTML = '<span role="status" aria-live="polite"><span class="spin" aria-hidden="true"></span> Uploading and extracting text…</span><span class="upbar" aria-hidden="true"><i></i></span>'; }
   try {
-    S.me = await api('POST', `/api/docs/${encodeURIComponent(slot)}`, null, fd);
+    const result = await api('POST', `/api/docs/${encodeURIComponent(slot)}`, null, fd);
+    const autofilled = Array.isArray(result.autofilled) ? result.autofilled : [];
+    delete result.autofilled;
+    S.me = result;
     S.fresh = slot; setTimeout(() => { if (S.fresh === slot) S.fresh = null; }, 1500);
-    toast('Uploaded');
+    toast(autofilled.length
+      ? `Uploaded. Prefilled ${autofilled.length} blank field${autofilled.length === 1 ? '' : 's'} from your file; review them before submitting.`
+      : 'Uploaded');
   } catch (e) {
     toast(e.message, true);
     // Locked PDF (e.g. UIDAI e-Aadhaar): ask for the password right here, then upload and check again.
