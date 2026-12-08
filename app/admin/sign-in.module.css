@@ -1,0 +1,116 @@
+.page {
+  --admin-background: #05060b;
+  --admin-surface: #101426;
+  --admin-line: #222940;
+  --admin-text: #e9ecf8;
+  --admin-muted: #909ab8;
+  --admin-brand: #536cfd;
+  min-height: 100vh;
+  padding: 105px 20px 40px;
+  background: var(--admin-background);
+  color: var(--admin-text);
+  color-scheme: dark;
+}
+
+.card {
+  width: min(100%, 380px);
+  margin: 0 auto;
+  padding: 20px 22px 22px;
+  text-align: center;
+  border: 1px solid var(--admin-line);
+  border-radius: 26px;
+  background: linear-gradient(155deg, #151a30 0%, var(--admin-surface) 55%, #0d1120 100%);
+  box-shadow: inset 0 1px 0 #ffffff0d, 0 30px 80px -40px #000c;
+}
+
+.logo {
+  display: block;
+  object-fit: contain;
+  margin: 0 auto;
+}
+
+.card h1 {
+  margin: 14px 0 2px;
+  font-size: 30px;
+  font-weight: 500;
+  letter-spacing: -.035em;
+  line-height: 1.2;
+}
+
+.subtitle {
+  color: var(--admin-muted);
+  font-size: 15px;
+  line-height: 1.5;
+}
+
+.form {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin-top: 20px;
+  text-align: left;
+}
+
+.form label {
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.form input {
+  width: 100%;
+  min-height: 44px;
+  padding: 0 12px;
+  border: 1px solid var(--admin-line);
+  border-radius: 12px;
+  background: var(--admin-background);
+  color: var(--admin-text);
+}
+
+.form button {
+  min-height: 42px;
+  border: 0;
+  border-radius: 999px;
+  background: linear-gradient(180deg, #647cff 0%, var(--admin-brand) 100%);
+  box-shadow: inset 0 1px 0 #ffffff38, 0 8px 18px -12px #536cfd;
+  color: var(--admin-text);
+  font-size: 14px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.passwordField {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.passwordField input {
+  min-width: 0;
+}
+
+.form input:focus-visible {
+  outline: 2px solid var(--admin-brand);
+  outline-offset: 2px;
+}
+
+.form .visibilityToggle {
+  flex: none;
+  min-height: 44px;
+  padding: 0 12px;
+  border: 1px solid var(--admin-line);
+  border-radius: 12px;
+  background: var(--admin-surface);
+  color: var(--admin-text);
+}
+
+.form .visibilityToggle:focus-visible {
+  outline: 2px solid var(--admin-brand);
+  outline-offset: 2px;
+}
+
+.form :disabled { cursor: not-allowed; }
+.notice { color: var(--admin-muted); font-size: 14px; line-height: 1.5; text-align: center; }
+
+@media (max-width: 480px) {
+  .page { padding-top: 64px; }
+}

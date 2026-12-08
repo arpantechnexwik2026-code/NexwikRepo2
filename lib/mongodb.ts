@@ -6,17 +6,27 @@ declare global {
 
 let productionClientPromise: Promise<MongoClient> | undefined
 
+function connect(uri: string): Promise<MongoClient> {
+  const client = new MongoClient(uri, { serverSelectionTimeoutMS: 8000 })
+  return client.connect().catch(async (error) => {
+    await client.close()
+    throw error
+  })
+}
+
 function getClientPromise(uri: string): Promise<MongoClient> {
   if (process.env.NODE_ENV === 'development') {
-    globalThis._mongoClientPromise ??= new MongoClient(uri, {
-      serverSelectionTimeoutMS: 8000,
-    }).connect()
+    globalThis._mongoClientPromise ??= connect(uri).catch((error) => {
+      globalThis._mongoClientPromise = undefined
+      throw error
+    })
     return globalThis._mongoClientPromise
   }
 
-  productionClientPromise ??= new MongoClient(uri, {
-    serverSelectionTimeoutMS: 8000,
-  }).connect()
+  productionClientPromise ??= connect(uri).catch((error) => {
+    productionClientPromise = undefined
+    throw error
+  })
   return productionClientPromise
 }
 
